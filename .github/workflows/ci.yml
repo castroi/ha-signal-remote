@@ -50,6 +50,9 @@ jobs:
   image:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
+    # The arm64 leg runs under QEMU, which occasionally crashes and leaves the
+    # job idle until GitHub's 6h default. Normal builds take ~2 min.
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
 
