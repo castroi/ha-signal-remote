@@ -28,6 +28,9 @@ env:
 jobs:
   publish:
     runs-on: ubuntu-latest
+    # Same QEMU arm64 hang risk as CI's image job; without a cap a hung run
+    # blocks the non-cancelling deploy queue for 6h. Normal runs take ~2 min.
+    timeout-minutes: 30
     permissions:
       contents: read
       packages: write
