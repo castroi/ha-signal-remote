@@ -53,6 +53,8 @@ export type AuditReasonCode =
   | 'nothing-to-do'
   // A pending confirm replaced by a newer batch, or a כן meant for the replaced one.
   | 'superseded'
+  // The HA call behind השהה / המשך failed.
+  | 'pause-failed'
   // on_long for a device with no long_timer_helper configured.
   | 'no-long-timer'
   // on_long: the long-timer helper could not be turned on, so the light was not.

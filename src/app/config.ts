@@ -103,6 +103,7 @@ export const DEFAULT_HELP_TEMPLATE = [
   '💡 אורות — "הדלק" / "כבה" + שם',
   'אורות: {lights}',
   '⏳ טיימר ארוך — "הדלק ארוך" + שם: {long}',
+  '⏸️ השהיית אוטומציות — "{pause}" / "{resume}"',
   '',
   '🔌 מתגים — "הדלק" / "כבה" + שם',
   'מתגים: {switches}',
@@ -120,6 +121,29 @@ export interface PositionScripts {
   readonly open: string;
   readonly close: string;
   readonly defaultTolerancePercent: number;
+}
+
+/**
+ * Pause the household's pausable HA automations by starting an HA `timer`; the
+ * automations check that the timer is idle, so the pause ends by itself.
+ */
+export interface AutomationPause {
+  readonly timer: string;
+  /** Timer duration sent with timer.start; undefined = the helper's own duration. */
+  readonly durationMinutes: number | undefined;
+  /** Normalized single-word commands. */
+  readonly pauseWord: string;
+  readonly resumeWord: string;
+  /** The words as configured, for help text. */
+  readonly pauseLabel: string;
+  readonly resumeLabel: string;
+}
+
+interface RawAutomationPause {
+  timer: string;
+  duration_minutes?: number;
+  pause_word?: string;
+  resume_word?: string;
 }
 
 interface RawAliasFile {
@@ -143,6 +167,7 @@ interface RawAliasFile {
     all_toggles?: { word: string; min_interval_s?: number } | null;
   };
   position_scripts?: { open: string; close: string; default_tolerance_percent?: number };
+  automation_pause?: RawAutomationPause | null;
   messages?: { help?: string };
 }
 
@@ -156,6 +181,7 @@ export class AliasTable {
   readonly allTogglesMinIntervalMs: number;
   readonly entities: ReadonlyMap<string, EntityDef>;
   readonly positionScripts: PositionScripts | undefined;
+  readonly automationPause: AutomationPause | undefined;
   private readonly aliasIndex: ReadonlyMap<string, EntityDef>;
   private readonly verbIndex: ReadonlyMap<string, Verb>;
   /** Multi-word verb variants ("הדלק ארוך"), keyed by normalized phrase. */
@@ -264,6 +290,12 @@ export class AliasTable {
     this.allTogglesLabel = this.allTogglesWord === undefined ? '' : raw.scopes.all_toggles!.word.trim();
     this.allTogglesMinIntervalMs =
       (raw.scopes.all_toggles?.min_interval_s ?? DEFAULT_ALL_TOGGLES_MIN_INTERVAL_S) * 1000;
+    this.automationPause = validateAutomationPause(
+      raw.automation_pause,
+      [this.allCoversWord, this.allTogglesWord],
+      aliasIndex,
+      verbIndex,
+    );
     this.helpTemplate = raw.messages?.help ?? DEFAULT_HELP_TEMPLATE;
   }
 
@@ -281,6 +313,8 @@ export class AliasTable {
       ['{switches}', this.displayNames('switch').join(' · ')],
       ['{all}', this.allTogglesLabel],
       ['{long}', this.longTimerNames().join(' · ')],
+      ['{pause}', this.automationPause?.pauseLabel ?? ''],
+      ['{resume}', this.automationPause?.resumeLabel ?? ''],
     ];
     return this.helpTemplate
       .split('\n')
@@ -452,6 +486,74 @@ function validateAllTogglesScope(
     fail('has no lights or switches to act on');
   }
   return word;
+}
+
+const AUTOMATION_PAUSE_KEYS: ReadonlySet<string> = new Set([
+  'timer',
+  'duration_minutes',
+  'pause_word',
+  'resume_word',
+]);
+const MAX_PAUSE_MINUTES = 24 * 60;
+
+/**
+ * Validate the optional automation_pause block. Each command is one word, sent as
+ * the whole message, so it must not collide with a reserved word, a scope word, a
+ * device alias, a verb (or a prefix match of one) or the other pause word.
+ */
+function validateAutomationPause(
+  raw: RawAutomationPause | null | undefined,
+  scopeWords: ReadonlyArray<string | undefined>,
+  aliasIndex: ReadonlyMap<string, EntityDef>,
+  verbIndex: ReadonlyMap<string, Verb>,
+): AutomationPause | undefined {
+  if (raw === undefined) return undefined;
+  if (raw === null || typeof raw !== 'object') {
+    throw new Error('Alias table invalid: automation_pause must contain a timer');
+  }
+  for (const key of Object.keys(raw)) {
+    if (!AUTOMATION_PAUSE_KEYS.has(key)) {
+      throw new Error(`Alias table invalid: automation_pause has unknown key "${key}"`);
+    }
+  }
+  const timer = typeof raw.timer === 'string' ? raw.timer : '';
+  assertValidEntityId(timer, 'automation_pause.timer');
+  if (!timer.startsWith('timer.')) {
+    throw new Error('Alias table invalid: automation_pause.timer must be a timer entity');
+  }
+  const minutes = raw.duration_minutes;
+  if (
+    minutes !== undefined &&
+    (!Number.isInteger(minutes) || minutes < 1 || minutes > MAX_PAUSE_MINUTES)
+  ) {
+    throw new Error(
+      `Alias table invalid: automation_pause.duration_minutes must be an integer 1–${MAX_PAUSE_MINUTES}, got ${String(minutes)}`,
+    );
+  }
+
+  const word = (field: 'pause_word' | 'resume_word', fallback: string): [string, string] => {
+    const value: unknown = raw[field] ?? fallback;
+    const label = typeof value === 'string' ? value.trim() : '';
+    const norm = normalize(label);
+    const fail = (why: string): never => {
+      throw new Error(`Alias table invalid: automation_pause.${field} "${label}" ${why}`);
+    };
+    if (norm.length < 2) fail('must be at least two letters');
+    if (norm.includes(' ')) fail('must be a single word');
+    if ([...RESERVED_WORDS].some((w) => normalize(w) === norm)) fail('is a reserved word');
+    if (scopeWords.includes(norm)) fail('is a scope word');
+    if (aliasIndex.has(norm)) fail('is a device alias');
+    for (const variant of verbIndex.keys()) {
+      if (variant.startsWith(norm) || norm.startsWith(variant)) fail('collides with a verb');
+    }
+    return [norm, label];
+  };
+  const [pauseWord, pauseLabel] = word('pause_word', 'השהה');
+  const [resumeWord, resumeLabel] = word('resume_word', 'המשך');
+  if (pauseWord === resumeWord) {
+    throw new Error('Alias table invalid: automation_pause pause_word and resume_word must differ');
+  }
+  return { timer, durationMinutes: minutes, pauseWord, resumeWord, pauseLabel, resumeLabel };
 }
 
 /** Reject a malformed HA entity id before it reaches a request URL or body. */
