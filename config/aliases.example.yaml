@@ -91,6 +91,16 @@ position_scripts:
   close: script.covers_down
   default_tolerance_percent: 3
 
+# Optional. "השהה" pauses your pausable HA automations by starting this HA timer
+# helper; "המשך" cancels it early. Each pausable automation must check that the
+# timer is not running (see README, "Pausing automations"). The timer ends the pause by
+# itself, so nothing has to remember to turn the automations back on.
+automation_pause:
+  timer: timer.automation_pause
+  duration_minutes: 300     # optional: omit to use the timer helper's own duration
+  pause_word: "השהה"        # optional, default השהה (whole message, one word)
+  resume_word: "המשך"       # optional, default המשך
+
 # User-facing reply text. Edit freely — no code change needed.
 # In `help`, {rooms}, {lights} and {switches} are auto-filled from the entities
 # above (the first alias of each), so the device list never drifts when you add
@@ -119,6 +129,9 @@ messages:
 
     🏠 כל התריסים
     שלח "תריסים", ואז כן / לא
+
+    ⏸️ השהיית אוטומציות
+    "{pause}" / "{resume}"
 
     ℹ️ מצב המערכת
     שלח "סטטוס"
