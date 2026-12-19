@@ -29,8 +29,6 @@ const noPositionPort = {
   getStates: async (): Promise<ReadonlyMap<string, EntitySnapshot> | undefined> => undefined,
   callPositionScript: async () => ({ ok: true }) as const,
   turnOnHelper: async () => ({ ok: true }) as const,
-  startTimer: async () => ({ ok: true }) as const,
-  cancelTimer: async () => ({ ok: true }) as const,
 };
 
 // clockRef lets a test pin lastGoodCheckAt (default: tracks now, i.e. a good
@@ -2143,117 +2141,5 @@ describe('on_long (הדלק ארוך)', () => {
     expect(h.events()).toContainEqual(
       expect.objectContaining({ result: 'failed', reasonCode: 'long-timer-helper-failed' }),
     );
-  });
-});
-
-// ---------------------------------------------------------------------------
-// Automation pause (השהה / המשך)
-// ---------------------------------------------------------------------------
-
-describe('automation pause', () => {
-  function pauseHarness(ok = true, timerState?: string) {
-    const nowRef = { t: 1_000_000 };
-    const calls: string[] = [];
-    const lines: string[] = [];
-    const sends: string[] = [];
-    const result = ok ? ({ ok: true } as const) : ({ ok: false, reason: 'failed' } as const);
-    const bridge = new Bridge({
-      config: testConfig(),
-      now: () => nowRef.t,
-      emitNotice: () => {},
-      audit: new AuditLogger({ salt: 's', sink: (l) => lines.push(l) }),
-      haRest: {
-        ...noPositionPort,
-        callCover: vi.fn(async () => ({ ok: true }) as const),
-        callToggle: vi.fn(async () => ({ ok: true }) as const),
-        // HA's state after the call: active once started, idle once cancelled.
-        getStates: async (ids: readonly string[]) =>
-          new Map(ids.map((id) => [id, { state: timerState ?? (calls.at(-1)?.startsWith('start') ? 'active' : 'idle') }])),
-        startTimer: vi.fn(async (id: string, minutes?: number) => {
-          calls.push(`start ${id} ${String(minutes)}`);
-          return result;
-        }),
-        cancelTimer: vi.fn(async (id: string) => {
-          calls.push(`cancel ${id}`);
-          return result;
-        }),
-      },
-      signal: {
-        send: vi.fn(async (_u: string, _n: string, message: string) => {
-          sends.push(message);
-          return true;
-        }),
-      },
-      clock: {
-        snapshot: () => ({ skewSampleMs: 0, lastGoodCheckAt: nowRef.t, allReferencesUnreachable: false }),
-      },
-    });
-    const say = (text: string) => {
-      nowRef.t += 1;
-      return bridge.handleEnvelope(envelope(text, nowRef));
-    };
-    const events = () => lines.map((l) => JSON.parse(l) as AuditEvent);
-    return { bridge, calls, sends, events, say };
-  }
-
-  it('השהה starts the timer for the configured duration', async () => {
-    const h = pauseHarness();
-    await h.say('השהה');
-    expect(h.calls).toEqual(['start timer.automation_pause 300']);
-    expect(h.sends).toEqual(['האוטומציות מושהות ל-5 שעות']);
-    expect(h.events()).toContainEqual(
-      expect.objectContaining({ intent: 'pause timer.automation_pause', result: 'issued' }),
-    );
-  });
-
-  it('המשך cancels the timer', async () => {
-    const h = pauseHarness();
-    await h.say('המשך');
-    expect(h.calls).toEqual(['cancel timer.automation_pause']);
-    expect(h.sends).toEqual(['האוטומציות חזרו לפעול']);
-  });
-
-  it('a failed HA call replies failed and is audited', async () => {
-    const h = pauseHarness(false);
-    await h.say('השהה');
-    expect(h.sends).toEqual(['הפעולה נכשלה']);
-    expect(h.events()).toContainEqual(
-      expect.objectContaining({ result: 'failed', reasonCode: 'pause-failed' }),
-    );
-  });
-
-  it.each([
-    ['השהה', 'idle'],
-    ['השהה', 'unavailable'],
-    ['המשך', 'active'],
-  ])('%s replies failed when the timer reads %s afterwards (e.g. a missing timer)', async (cmd, state) => {
-    const h = pauseHarness(true, state);
-    await h.say(cmd);
-    expect(h.sends).toEqual(['הפעולה נכשלה']);
-    expect(h.events()).toContainEqual(
-      expect.objectContaining({ result: 'failed', reasonCode: 'pause-failed' }),
-    );
-  });
-
-  it('works while the HA WebSocket is down (no state tracking needed)', async () => {
-    const h = pauseHarness();
-    h.bridge.onWsDisconnected();
-    await h.say('השהה');
-    expect(h.calls).toHaveLength(1);
-  });
-
-  it('is blocked by the kill switch', async () => {
-    const h = pauseHarness();
-    h.bridge.engageKill();
-    await h.say('השהה');
-    expect(h.calls).toEqual([]);
-    expect(h.sends).toEqual(['המערכת בכיבוי חירום']);
-  });
-
-  it('counts toward the per-sender rate limit', async () => {
-    const h = pauseHarness();
-    for (let i = 0; i < 6; i++) await h.say('השהה');
-    expect(h.calls).toHaveLength(5);
-    expect(h.sends.at(-1)).toBe('יותר מדי פקודות, נסה עוד רגע');
   });
 });

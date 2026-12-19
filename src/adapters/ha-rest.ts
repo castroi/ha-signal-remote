@@ -65,19 +65,6 @@ export class HaRestClient {
     return this.callService('input_boolean', 'turn_on', entityId);
   }
 
-  /** Start an HA timer, with an explicit duration (minutes) when given. */
-  startTimer(entityId: string, durationMinutes?: number): Promise<HaCallResult> {
-    return this.post(`${this.baseUrl}/api/services/timer/start`, {
-      entity_id: entityId,
-      ...(durationMinutes !== undefined ? { duration: hhmmss(durationMinutes) } : {}),
-    });
-  }
-
-  /** Cancel an HA timer (back to idle). Harmless when it is already idle. */
-  cancelTimer(entityId: string): Promise<HaCallResult> {
-    return this.callService('timer', 'cancel', entityId);
-  }
-
   /**
    * Read a cover's live `attributes.current_position` (0–100) via the state endpoint.
    * Returns undefined on any non-2xx, transport error, or a cover that does not report
@@ -186,10 +173,4 @@ export class HaRestClient {
       clearTimeout(timer);
     }
   }
-}
-
-/** Minutes as the HH:MM:SS time period HA's timer.start accepts. */
-function hhmmss(minutes: number): string {
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${pad(Math.floor(minutes / 60))}:${pad(minutes % 60)}:00`;
 }

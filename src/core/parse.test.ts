@@ -58,22 +58,6 @@ describe('parseCommand — multi-word verb (on_long)', () => {
   });
 });
 
-describe('parseCommand — automation pause', () => {
-  it('השהה alone → pause, המשך alone → resume', () => {
-    expect(parseCommand('השהה', aliases)).toEqual({ kind: 'pause' });
-    expect(parseCommand(' המשך ', aliases)).toEqual({ kind: 'resume' });
-  });
-
-  it('only as the whole message', () => {
-    expect(parseCommand('השהה גינה', aliases).kind).toBe('no-verb');
-  });
-
-  it('without automation_pause configured, השהה is not a command', () => {
-    const none = loadAliasTable(resolve(here, '../app/__fixtures__/no-entities.yaml'));
-    expect(parseCommand('השהה', none).kind).toBe('no-verb');
-  });
-});
-
 describe('parseCommand (design §4 failure taxonomy)', () => {
   it('resolves a single-entity cover command', () => {
     const r = parseCommand('סגור את הסלון', aliases);

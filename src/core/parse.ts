@@ -30,10 +30,7 @@ export type ParseResult =
   // Verb recognized, no target word supplied -> ask by name.
   | { kind: 'ambiguous'; verb: Verb; candidates: string[] }
   // A reserved control word (כן/לא/תפריט/עזרה/סטטוס) outside any matching context.
-  | { kind: 'control-reply'; word: string }
-  // The configured automation pause / resume word, sent as the whole message.
-  | { kind: 'pause' }
-  | { kind: 'resume' };
+  | { kind: 'control-reply'; word: string };
 
 export function parseCommand(raw: string, aliases: AliasTable): ParseResult {
   const normalized = normalize(raw);
@@ -47,8 +44,6 @@ export function parseCommand(raw: string, aliases: AliasTable): ParseResult {
     if (canonical !== undefined && only !== aliases.allCoversWord) {
       return { kind: 'control-reply', word: canonical };
     }
-    if (only === aliases.automationPause?.pauseWord) return { kind: 'pause' };
-    if (only === aliases.automationPause?.resumeWord) return { kind: 'resume' };
   }
 
   // Find the first token that resolves to a verb.
