@@ -28,6 +28,7 @@ const noPositionPort = {
   getCoverPosition: async (): Promise<number | undefined> => undefined,
   getStates: async (): Promise<ReadonlyMap<string, EntitySnapshot> | undefined> => undefined,
   callPositionScript: async () => ({ ok: true }) as const,
+  turnOnHelper: async () => ({ ok: true }) as const,
 };
 
 // clockRef lets a test pin lastGoodCheckAt (default: tracks now, i.e. a good
@@ -1873,7 +1874,7 @@ describe('per-device completion through the bridge', () => {
       expect(h.toggleCalls).toHaveLength(0);
     });
 
-    it.each(['פתח הכל', 'עצור הכל', 'העלה הכל'])('%s is rejected: only הדלק / כבה', async (command) => {
+    it.each(['פתח הכל', 'עצור הכל', 'העלה הכל', 'הדלק ארוך הכל'])('%s is rejected: only הדלק / כבה', async (command) => {
       const lines: string[] = [];
       const h = batchHarness({ audit: new AuditLogger({ salt: 's', sink: (l) => lines.push(l) }) });
       await h.say(command);
@@ -2061,5 +2062,84 @@ describe('per-device completion through the bridge', () => {
     expect(events.filter((e) => e.reasonCode === 'summary')).toHaveLength(1);
     expect(events).toHaveLength(3);
     for (const l of lines) expect(l).not.toMatch(/מטבח|חדר הורים/);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// on_long: turn a light on with the household's long auto-off timer
+// ---------------------------------------------------------------------------
+
+describe('on_long (הדלק ארוך)', () => {
+  function longHarness(helperOk = true) {
+    const nowRef = { t: 1_000_000 };
+    const calls: string[] = [];
+    const lines: string[] = [];
+    const sends: string[] = [];
+    const bridge = new Bridge({
+      config: testConfig(),
+      now: () => nowRef.t,
+      emitNotice: () => {},
+      audit: new AuditLogger({ salt: 's', sink: (l) => lines.push(l) }),
+      haRest: {
+        ...noPositionPort,
+        callCover: vi.fn(async () => ({ ok: true }) as const),
+        callToggle: vi.fn(async (domain: string, entityId: string, verb: string) => {
+          calls.push(`${domain}.${verb} ${entityId}`);
+          return { ok: true } as const;
+        }),
+        turnOnHelper: vi.fn(async (entityId: string) => {
+          calls.push(`helper ${entityId}`);
+          return helperOk ? ({ ok: true } as const) : ({ ok: false, reason: 'failed' } as const);
+        }),
+      },
+      signal: {
+        send: vi.fn(async (_u: string, _n: string, message: string) => {
+          sends.push(message);
+          return true;
+        }),
+      },
+      clock: {
+        snapshot: () => ({ skewSampleMs: 0, lastGoodCheckAt: nowRef.t, allReferencesUnreachable: false }),
+      },
+    });
+    const events = () => lines.map((l) => JSON.parse(l) as AuditEvent);
+    return { bridge, calls, sends, events, nowRef };
+  }
+
+  it('turns the helper on first, then the light, and acks on the light state', async () => {
+    const h = longHarness();
+    await h.bridge.handleEnvelope(envelope('הדלק ארוך גינה', h.nowRef));
+    expect(h.calls).toEqual(['helper input_boolean.garden_long_timer', 'light.on light.garden']);
+    await h.bridge.onStateChanged('light.garden', 'on');
+    expect(h.sends.at(-1)).toBe('בוצע');
+    expect(h.events()).toContainEqual(
+      expect.objectContaining({ intent: 'on_long light.garden', result: 'issued' }),
+    );
+  });
+
+  it('a plain הדלק never touches the helper', async () => {
+    const h = longHarness();
+    await h.bridge.handleEnvelope(envelope('הדלק גינה', h.nowRef));
+    expect(h.calls).toEqual(['light.on light.garden']);
+  });
+
+  it('refuses a device with no long_timer_helper and turns nothing on', async () => {
+    const h = longHarness();
+    await h.bridge.handleEnvelope(envelope('הדלק ארוך מאוורר', h.nowRef));
+    expect(h.calls).toEqual([]);
+    expect(h.sends).toContain('אין טיימר ארוך למכשיר הזה');
+    expect(h.events()).toContainEqual(
+      expect.objectContaining({ result: 'rejected', reasonCode: 'no-long-timer' }),
+    );
+  });
+
+  it('does not turn the light on when the helper call fails', async () => {
+    const h = longHarness(false);
+    await h.bridge.handleEnvelope(envelope('הדלק ארוך גינה', h.nowRef));
+    expect(h.calls).toEqual(['helper input_boolean.garden_long_timer']);
+    expect(h.sends).toContain('הפעולה נכשלה');
+    expect(h.events()).toContainEqual(
+      expect.objectContaining({ result: 'failed', reasonCode: 'long-timer-helper-failed' }),
+    );
   });
 });

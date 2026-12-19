@@ -54,7 +54,15 @@ export const RESERVED_WORDS: ReadonlySet<string> = new Set([
 ]);
 
 export type EntityType = 'cover' | 'light' | 'switch';
-export type Verb = 'open' | 'close' | 'stop' | 'on' | 'off' | 'open_to' | 'close_to';
+export type Verb =
+  | 'open'
+  | 'close'
+  | 'stop'
+  | 'on'
+  | 'off'
+  | 'open_to'
+  | 'close_to'
+  | 'on_long';
 
 export interface EntityDef {
   readonly canonical: string;
@@ -70,6 +78,11 @@ export interface EntityDef {
   readonly tolerancePercent?: number | undefined;
   /** Switches only: also turned on by the all-toggles scope (`הדלק הכל`). */
   readonly allOn?: boolean | undefined;
+  /**
+   * Lights and switches only: an `input_boolean` the bridge turns on before an
+   * on_long command, so the household auto-off automation uses its long timer.
+   */
+  readonly longTimerHelper?: string | undefined;
 }
 
 /** Default completion tolerance band (%) when neither per-cover nor script-level override is set. */
@@ -89,6 +102,7 @@ export const DEFAULT_HELP_TEMPLATE = [
   '',
   '💡 אורות — "הדלק" / "כבה" + שם',
   'אורות: {lights}',
+  '⏳ טיימר ארוך — "הדלק ארוך" + שם: {long}',
   '',
   '🔌 מתגים — "הדלק" / "כבה" + שם',
   'מתגים: {switches}',
@@ -121,6 +135,7 @@ interface RawAliasFile {
       close_position?: number;
       tolerance_percent?: number;
       all_on?: boolean;
+      long_timer_helper?: string;
     }
   >;
   scopes: {
@@ -143,6 +158,8 @@ export class AliasTable {
   readonly positionScripts: PositionScripts | undefined;
   private readonly aliasIndex: ReadonlyMap<string, EntityDef>;
   private readonly verbIndex: ReadonlyMap<string, Verb>;
+  /** Multi-word verb variants ("הדלק ארוך"), keyed by normalized phrase. */
+  private readonly verbPhraseIndex: ReadonlyMap<string, Verb>;
   private readonly helpTemplate: string;
 
   constructor(raw: RawAliasFile) {
@@ -179,6 +196,19 @@ export class AliasTable {
           `Alias table invalid: ${canonical}.all_on must be true/false and is only allowed on a switch`,
         );
       }
+      if (def.long_timer_helper !== undefined) {
+        if (def.type !== 'light' && def.type !== 'switch') {
+          throw new Error(
+            `Alias table invalid: ${canonical}.long_timer_helper is only allowed on a light or switch`,
+          );
+        }
+        assertValidEntityId(def.long_timer_helper, `${canonical}.long_timer_helper`);
+        if (!def.long_timer_helper.startsWith('input_boolean.')) {
+          throw new Error(
+            `Alias table invalid: ${canonical}.long_timer_helper must be an input_boolean entity`,
+          );
+        }
+      }
       const hasPreset = def.open_position !== undefined || def.close_position !== undefined;
       anyPreset = anyPreset || hasPreset;
       const entity: EntityDef = {
@@ -193,6 +223,7 @@ export class AliasTable {
         // Only meaningful for covers that have a preset target.
         tolerancePercent: hasPreset ? (def.tolerance_percent ?? defaultTolerance) : undefined,
         allOn: def.all_on,
+        longTimerHelper: def.long_timer_helper,
       };
       entities.set(entity.entityId, entity);
       for (const alias of def.aliases) {
@@ -214,15 +245,20 @@ export class AliasTable {
     }
 
     const verbIndex = new Map<string, Verb>();
+    const verbPhraseIndex = new Map<string, Verb>();
     for (const [verb, variants] of Object.entries(raw.verbs)) {
       for (const variant of variants) {
-        verbIndex.set(normalize(variant), verb as Verb);
+        const norm = normalize(variant);
+        // Phrases match whole tokens only: kept out of the prefix-matched single-word
+        // index, where "הדלק" would otherwise prefix-match "הדלק ארוך".
+        (norm.includes(' ') ? verbPhraseIndex : verbIndex).set(norm, verb as Verb);
       }
     }
 
     this.entities = entities;
     this.aliasIndex = aliasIndex;
     this.verbIndex = verbIndex;
+    this.verbPhraseIndex = verbPhraseIndex;
     this.allCoversWord = normalize(raw.scopes.all_covers.word);
     this.allTogglesWord = validateAllTogglesScope(raw.scopes, this.allCoversWord, aliasIndex, verbIndex, entities);
     this.allTogglesLabel = this.allTogglesWord === undefined ? '' : raw.scopes.all_toggles!.word.trim();
@@ -244,6 +280,7 @@ export class AliasTable {
       ['{lights}', this.displayNames('light').join(' · ')],
       ['{switches}', this.displayNames('switch').join(' · ')],
       ['{all}', this.allTogglesLabel],
+      ['{long}', this.longTimerNames().join(' · ')],
     ];
     return this.helpTemplate
       .split('\n')
@@ -260,6 +297,31 @@ export class AliasTable {
       if (entity.type === type && first) names.push(first);
     }
     return names;
+  }
+
+  /** First alias of each light/switch that has a long_timer_helper, in config order. */
+  private longTimerNames(): string[] {
+    const names: string[] = [];
+    for (const entity of this.entities.values()) {
+      const [first] = entity.aliases;
+      if (entity.longTimerHelper !== undefined && first) names.push(first);
+    }
+    return names;
+  }
+
+  /**
+   * Match a multi-word verb phrase starting at `tokens[start]` (exact, whole tokens,
+   * longest first). Returns the verb and how many tokens it spans.
+   */
+  resolveVerbPhrase(
+    tokens: readonly string[],
+    start: number,
+  ): { verb: Verb; length: number } | undefined {
+    for (let end = tokens.length; end > start + 1; end--) {
+      const verb = this.verbPhraseIndex.get(tokens.slice(start, end).join(' '));
+      if (verb) return { verb, length: end - start };
+    }
+    return undefined;
   }
 
   resolveEntity(alias: string): EntityDef | undefined {

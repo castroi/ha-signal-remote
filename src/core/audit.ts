@@ -52,7 +52,11 @@ export type AuditReasonCode =
   // A scope that resolves to no devices for this verb (e.g. "הדלק הכל", no all_on).
   | 'nothing-to-do'
   // A pending confirm replaced by a newer batch, or a כן meant for the replaced one.
-  | 'superseded';
+  | 'superseded'
+  // on_long for a device with no long_timer_helper configured.
+  | 'no-long-timer'
+  // on_long: the long-timer helper could not be turned on, so the light was not.
+  | 'long-timer-helper-failed';
 
 export interface AuditEvent {
   readonly ts: number;

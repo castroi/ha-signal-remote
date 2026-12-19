@@ -101,6 +101,7 @@ verbs:
   off:     ["כבה", "תכבה", "לכבות"]
   open_to:  ["העלה"]      # drive a cover to its configured open_position
   close_to: ["הנמך"]      # drive a cover to its configured close_position
+  on_long:  ["הדלק ארוך"] # turn on with the long auto-off timer (multi-word phrase)
 
 entities:
   salon:
@@ -159,11 +160,100 @@ The word is validated at load: it may not be a device alias, a verb (or a prefix
 one), the `תריסים` word or a reserved word, and the config must contain at least one light or
 switch.
 
+**Long timer (`on_long` + `long_timer_helper`).** Optional, for a light or switch that a Home
+Assistant automation turns off a few minutes after it goes on. `הדלק ארוך גינה` turns on the
+device's `long_timer_helper` (an `input_boolean`) and then the light, so the automation can use a
+long timer (hours) instead of the short one. The bridge only sets the flag; **the automation owns
+the timers and must clear the flag when the light goes off**, so the next plain `הדלק` gets the
+short timer again. A device with no helper answers `אין טיימר ארוך למכשיר הזה`; if the helper
+can't be turned on, the light is not turned on either (`הפעולה נכשלה`). Not available with `הכל`.
+
+```yaml
+entities:
+  garden_light:
+    type: light
+    entity_id: light.garden
+    completion_timeout_ms: 5000
+    aliases: ["גינה"]
+    long_timer_helper: input_boolean.garden_long_timer
+```
+
+A matching HA automation (replace your existing auto-off automation for that light; adjust the
+5-minute and 3-hour values):
+
+```yaml
+input_boolean:
+  garden_long_timer:
+    name: Garden light long timer
+
+automation:
+  - alias: Garden light auto-off
+    mode: queued
+    triggers:
+      - trigger: state
+        entity_id: light.garden
+        to: "on"
+        for: "00:05:00"
+        id: short
+      - trigger: state
+        entity_id: light.garden
+        to: "on"
+        for: "03:00:00"
+        id: long
+      - trigger: state
+        entity_id: light.garden
+        to: "off"
+        id: reset
+      - trigger: time
+        at: "04:00:00"
+        id: daily
+    actions:
+      - choose:
+          # Short timer: only when the long timer was not asked for.
+          - conditions:
+              - condition: trigger
+                id: short
+              - condition: state
+                entity_id: input_boolean.garden_long_timer
+                state: "off"
+            sequence:
+              - action: light.turn_off
+                target: { entity_id: light.garden }
+          # Long timer: the safety net, always turns the light off.
+          - conditions:
+              - condition: trigger
+                id: long
+            sequence:
+              - action: light.turn_off
+                target: { entity_id: light.garden }
+          # Light went off (any way) -> next plain הדלק uses the short timer again.
+          - conditions:
+              - condition: trigger
+                id: reset
+            sequence:
+              - action: input_boolean.turn_off
+                target: { entity_id: input_boolean.garden_long_timer }
+          # Daily cleanup of a flag left on (e.g. the light failed to turn on).
+          - conditions:
+              - condition: trigger
+                id: daily
+              - condition: state
+                entity_id: light.garden
+                state: "off"
+            sequence:
+              - action: input_boolean.turn_off
+                target: { entity_id: input_boolean.garden_long_timer }
+```
+
+The `for:` triggers measure from when the light turned on, so `הדלק ארוך` on a light that is
+already on keeps it on until 3 hours after it was first turned on. A `for:` trigger does not
+survive an HA restart, which is equally true of a delay-based auto-off.
+
 **Help text (`messages.help`).** The `עזרה` / `תפריט` reply is configurable in the same file
 under an optional `messages.help` block — edit it freely with no code change. The `{rooms}`,
 `{lights}` and `{switches}` placeholders are filled at send time from the first alias of each
 configured cover / light / switch entity, so the listed devices never drift from the table, and
-`{all}` with the `all_toggles` word; a line whose placeholder resolves to empty (e.g. a
+`{all}` with the `all_toggles` word, and `{long}` with the devices that have a `long_timer_helper`; a line whose placeholder resolves to empty (e.g. a
 deployment with no lights, no switches, or no `all_toggles` scope) is dropped. If
 `messages.help` is absent, a built-in default is used.
 
@@ -178,6 +268,7 @@ A message is `verb + entity`, e.g. `סגור סלון` (close salon) or `פתח 
 | `פתח` / `סגור` | Full open (100) / full close (0) of a cover |
 | `העלה` / `הנמך` | Open / close a cover **to its configured preset position** (words are configurable) |
 | `הדלק` / `כבה` | Turn a light **or switch** on / off |
+| `הדלק ארוך` | Turn a light or switch on with the **long** auto-off timer — needs `long_timer_helper` on the device and the HA automation above |
 | `תריסים` | All-covers scope — prompts a context-bound `כן`/`לא` confirmation (20s expiry) before acting |
 | `כבה הכל` / `הדלק הכל` | All lights and switches (on: lights + `all_on` switches) — needs `scopes.all_toggles`; prompts `כן`/`לא` like `תריסים` |
 | `כן` / `לא` | Yes / No — confirm or cancel a pending all-covers / all-toggles action |

@@ -184,6 +184,19 @@ describe('help text (issue #21)', () => {
     expect(noSwitches.helpText()).toBe('אורות: גינה\nℹ️ סטטוס');
   });
 
+  it('fills {long} with devices that have a long_timer_helper, dropping the line when none', () => {
+    const withLong = make(
+      {
+        garden: { ...light(['גינה'], 'light.garden'), long_timer_helper: 'input_boolean.g' },
+        fan: sw(['מאוורר'], 'switch.fan'),
+      },
+      'ארוך: {long}\nℹ️ סטטוס',
+    );
+    expect(withLong.helpText()).toBe('ארוך: גינה\nℹ️ סטטוס');
+    const none = make({ garden: light(['גינה'], 'light.garden') }, 'ארוך: {long}\nℹ️ סטטוס');
+    expect(none.helpText()).toBe('ℹ️ סטטוס');
+  });
+
   it('falls back to the built-in default when messages.help is absent', () => {
     const table = make({ salon: cover(['סלון'], 'cover.living_room') });
     const text = table.helpText();
@@ -232,6 +245,21 @@ describe('alias table validation (issue #1 hardening)', () => {
     expect(() => new AliasTable(base(cover({ open_position: 80 }), null))).toThrow(
       /position_scripts/,
     );
+  });
+
+  it.each([
+    [cover({ long_timer_helper: 'input_boolean.x' }), /only allowed on a light or switch/],
+    [{ ...cover({}), type: 'light', entity_id: 'light.x', long_timer_helper: 'switch.x' }, /input_boolean/],
+    [{ ...cover({}), type: 'light', entity_id: 'light.x', long_timer_helper: 'input_boolean.Bad x' }, /valid HA entity id/],
+  ])('rejects an invalid long_timer_helper (%#)', (entity, error) => {
+    expect(() => new AliasTable(base(entity))).toThrow(error);
+  });
+
+  it('accepts an input_boolean long_timer_helper on a light', () => {
+    const t = new AliasTable(
+      base({ ...cover({}), type: 'light', entity_id: 'light.x', long_timer_helper: 'input_boolean.x_long' }),
+    );
+    expect(t.entities.get('light.x')?.longTimerHelper).toBe('input_boolean.x_long');
   });
 
   it('rejects a malformed entity id', () => {

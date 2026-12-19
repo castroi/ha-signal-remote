@@ -60,6 +60,11 @@ export class HaRestClient {
     return this.callService(domain, TOGGLE_SERVICE[verb], entityId);
   }
 
+  /** Turn on an `input_boolean` helper (the long-timer flag for on_long). */
+  turnOnHelper(entityId: string): Promise<HaCallResult> {
+    return this.callService('input_boolean', 'turn_on', entityId);
+  }
+
   /**
    * Read a cover's live `attributes.current_position` (0–100) via the state endpoint.
    * Returns undefined on any non-2xx, transport error, or a cover that does not report

@@ -231,6 +231,28 @@ describe('HaRestClient (design §7, §6 A02/A03)', () => {
     });
   });
 
+  describe('turnOnHelper', () => {
+    it('posts input_boolean.turn_on for the helper', async () => {
+      let captured: { url: string; init: RequestInit } | undefined;
+      const fetchImpl = mockFetch((url, init) => {
+        captured = { url, init };
+        return new Response('[]', { status: 200 });
+      });
+      const client = new HaRestClient({ ...baseOpts, fetchImpl });
+      expect((await client.turnOnHelper('input_boolean.garden_long_timer')).ok).toBe(true);
+      expect(captured?.url).toBe('http://localhost:8123/api/services/input_boolean/turn_on');
+      expect(JSON.parse(captured?.init.body as string)).toEqual({
+        entity_id: 'input_boolean.garden_long_timer',
+      });
+    });
+
+    it('maps a non-2xx response to failed', async () => {
+      const fetchImpl = mockFetch(() => new Response('nope', { status: 500 }));
+      const client = new HaRestClient({ ...baseOpts, fetchImpl });
+      expect((await client.turnOnHelper('input_boolean.x')).ok).toBe(false);
+    });
+  });
+
   describe('callPositionScript', () => {
     it('posts script.turn_on with the entity list + position nested under variables', async () => {
       let captured: { url: string; init: RequestInit } | undefined;

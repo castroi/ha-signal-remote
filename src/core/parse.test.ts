@@ -36,6 +36,28 @@ describe('parseCommand — all-toggles scope (הכל)', () => {
   });
 });
 
+describe('parseCommand — multi-word verb (on_long)', () => {
+  it.each(['הדלק ארוך גינה', 'תדליק ארוך את הגינה', 'להדליק ארוך גינה'])('%s → on_long light.garden', (text) => {
+    expect(parseCommand(text, aliases)).toEqual({
+      kind: 'command',
+      verb: 'on_long',
+      scope: { type: 'entity', entityId: 'light.garden' },
+    });
+  });
+
+  it('the first word alone stays a plain on', () => {
+    expect(parseCommand('הדלק גינה', aliases)).toEqual({
+      kind: 'command',
+      verb: 'on',
+      scope: { type: 'entity', entityId: 'light.garden' },
+    });
+  });
+
+  it('הדלק ארוך with no target asks by name', () => {
+    expect(parseCommand('הדלק ארוך', aliases).kind).toBe('ambiguous');
+  });
+});
+
 describe('parseCommand (design §4 failure taxonomy)', () => {
   it('resolves a single-entity cover command', () => {
     const r = parseCommand('סגור את הסלון', aliases);

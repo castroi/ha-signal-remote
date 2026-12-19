@@ -20,6 +20,9 @@ verbs:
   off: ["כבה", "תכבה", "לכבות"]
   open_to: ["העלה"]
   close_to: ["הנמך"]
+  # Multi-word phrase: turn a light/switch on with the long auto-off timer
+  # (needs long_timer_helper on the device, see garden_light below).
+  on_long: ["הדלק ארוך", "תדליק ארוך", "להדליק ארוך"]
 
 entities:
   salon:
@@ -52,6 +55,10 @@ entities:
     entity_id: light.garden
     completion_timeout_ms: 5000
     aliases: ["גינה"]
+    # Optional, lights/switches only: "הדלק ארוך גינה" turns this input_boolean on
+    # first, so your HA auto-off automation uses its long timer. The automation must
+    # turn it back off when the light goes off (see README, "Long timer").
+    long_timer_helper: input_boolean.garden_long_timer
   fan:
     type: switch
     entity_id: switch.fan
@@ -101,6 +108,10 @@ messages:
     💡 אורות
     "הדלק גינה" / "כבה גינה"
     אורות: {lights}
+
+    ⏳ טיימר ארוך
+    "הדלק ארוך גינה"
+    מכשירים: {long}
 
     🔌 מתגים
     "הדלק מאוורר" / "כבה שקע"

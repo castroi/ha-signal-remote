@@ -47,13 +47,17 @@ export function parseCommand(raw: string, aliases: AliasTable): ParseResult {
   }
 
   // Find the first token that resolves to a verb.
+  // A multi-word phrase ("הדלק ארוך") wins over its first word alone.
   let verb: Verb | undefined;
   let verbIndex = -1;
+  let verbLength = 1;
   for (let i = 0; i < tokens.length; i++) {
-    const v = aliases.resolveVerb(tokens[i]!);
+    const phrase = aliases.resolveVerbPhrase(tokens, i);
+    const v = phrase?.verb ?? aliases.resolveVerb(tokens[i]!);
     if (v) {
       verb = v;
       verbIndex = i;
+      verbLength = phrase?.length ?? 1;
       break;
     }
   }
@@ -63,7 +67,7 @@ export function parseCommand(raw: string, aliases: AliasTable): ParseResult {
   }
 
   // Tokens after the verb are the target; skip the connective "את".
-  const targetTokens = tokens.slice(verbIndex + 1).filter((t) => t !== 'את');
+  const targetTokens = tokens.slice(verbIndex + verbLength).filter((t) => t !== 'את');
 
   if (targetTokens.length === 0) {
     return { kind: 'ambiguous', verb, candidates: aliases.allAliases() };

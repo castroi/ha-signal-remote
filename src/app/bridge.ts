@@ -47,6 +47,8 @@ export interface HaRestPort {
   callCover(entityId: string, verb: CoverVerb): Promise<HaCallResult>;
   /** turn_on / turn_off for the single-stage toggle domains (light, switch). */
   callToggle(domain: ToggleDomain, entityId: string, verb: ToggleVerb): Promise<HaCallResult>;
+  /** Turn on the input_boolean long-timer flag before an on_long command. */
+  turnOnHelper(entityId: string): Promise<HaCallResult>;
   /** Read a cover's live current_position (0–100); undefined when unreadable/unreported. */
   getCoverPosition(entityId: string): Promise<number | undefined>;
   /** Live state of each entity for סטטוס; undefined when HA is unreachable. */
@@ -103,6 +105,7 @@ const REPLY = {
   noTracking: 'אין כרגע מעקב מצב, נסה שוב בעוד רגע',
   requestChanged: 'הבקשה השתנתה, שלח כן שוב',
   nothingToTurnOn: 'אין אורות או מתגים להדלקה',
+  noLongTimer: 'אין טיימר ארוך למכשיר הזה',
 };
 
 export class Bridge {
@@ -619,6 +622,8 @@ export class Bridge {
       }
 
       const effectiveVerb = baseVerb(verb);
+      // Audit keeps on_long distinct; everything else logs the base verb as before.
+      const intent = `${verb === 'on_long' ? verb : effectiveVerb} ${entity.entityId}`;
       // A preset (open_to/close_to) verb with a configured target drives the cover
       // through the household script; an unset target falls through to full open/close.
       const target = this.targetFor(entity, verb);
@@ -632,7 +637,7 @@ export class Bridge {
           this.audit?.log({
             ts: this.now(),
             sourceUuid: env.sourceUuid,
-            intent: `${effectiveVerb} ${entity.entityId}`,
+            intent,
             entity: entity.entityId,
             result: 'rejected',
             latencyMs: undefined,
@@ -648,7 +653,7 @@ export class Bridge {
           this.audit?.log({
             ts: this.now(),
             sourceUuid: env.sourceUuid,
-            intent: `${effectiveVerb} ${entity.entityId}`,
+            intent,
             entity: entity.entityId,
             result: 'rejected',
             latencyMs: undefined,
@@ -656,6 +661,28 @@ export class Bridge {
           });
           return;
         }
+      }
+
+      if (verb === 'on_long') {
+        // Flag the long timer in HA before the light goes on, so the household
+        // auto-off automation sees it. The automation clears it when the light goes off.
+        const reject = async (message: string, result: 'rejected' | 'failed', reasonCode: AuditReasonCode) => {
+          await this.reply(env, message);
+          this.audit?.log({
+            ts: this.now(),
+            sourceUuid: env.sourceUuid,
+            intent,
+            entity: entity.entityId,
+            result,
+            latencyMs: undefined,
+            reasonCode,
+          });
+        };
+        if (entity.longTimerHelper === undefined) {
+          return reject(REPLY.noLongTimer, 'rejected', 'no-long-timer');
+        }
+        const flagged = await this.haRest.turnOnHelper(entity.longTimerHelper);
+        if (!flagged.ok) return reject(REPLY.failed, 'failed', 'long-timer-helper-failed');
       }
 
       // Snapshot first: a device already at the target emits no state_changed.
@@ -666,7 +693,7 @@ export class Bridge {
         this.audit?.log({
           ts: this.now(),
           sourceUuid: env.sourceUuid,
-          intent: `${effectiveVerb} ${entity.entityId}`,
+          intent,
           entity: entity.entityId,
           result: 'rejected',
           latencyMs: undefined,
@@ -679,7 +706,7 @@ export class Bridge {
         this.audit?.log({
           ts: this.now(),
           sourceUuid: env.sourceUuid,
-          intent: `${effectiveVerb} ${entity.entityId}`,
+          intent,
           entity: entity.entityId,
           result: 'rejected',
           latencyMs: undefined,
@@ -702,7 +729,7 @@ export class Bridge {
       this.audit?.log({
         ts: this.now(),
         sourceUuid: env.sourceUuid,
-        intent: `${effectiveVerb} ${entity.entityId}`,
+        intent,
         entity: entity.entityId,
         result: 'issued',
         latencyMs: undefined,
@@ -1175,6 +1202,7 @@ function toRef(entity: EntityDef, target?: PositionTarget): EntityRef {
 function baseVerb(verb: Verb): CoverVerb | ToggleVerb {
   if (verb === 'open_to') return 'open';
   if (verb === 'close_to') return 'close';
+  if (verb === 'on_long') return 'on';
   return verb;
 }
 
