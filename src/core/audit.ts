@@ -52,7 +52,9 @@ export type AuditReasonCode =
   // A scope that resolves to no devices for this verb (e.g. "הדלק הכל", no all_on).
   | 'nothing-to-do'
   // A pending confirm replaced by a newer batch, or a כן meant for the replaced one.
-  | 'superseded';
+  | 'superseded'
+  // The HA call behind השהה / המשך failed.
+  | 'pause-failed';
 
 export interface AuditEvent {
   readonly ts: number;

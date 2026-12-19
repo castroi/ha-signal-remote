@@ -159,11 +159,70 @@ The word is validated at load: it may not be a device alias, a verb (or a prefix
 one), the `תריסים` word or a reserved word, and the config must contain at least one light or
 switch.
 
+**Pausing automations (`automation_pause`).** Optional. `השהה` pauses the household's
+*pausable* HA automations for a while; `המשך` ends the pause early. The bridge only starts or
+cancels an HA `timer` helper; each automation you want pausable checks that the timer is not running.
+The timer ends the pause by itself, so a bridge restart, a lost message or a forgotten `המשך`
+can never leave automations off. After the call the bridge reads the timer back (`active` /
+`idle`), so a wrong timer id replies `הפעולה נכשלה` rather than a false "paused". `השהה` needs no
+`כן`/`לא`: any allowlisted sender can pause the opted-in automations for up to 24 hours. Automations without the check (alarm, leak alerts…) are never
+affected. Both words are the whole message; sending `השהה` again restarts the full duration. The
+reply is `האוטומציות מושהות ל-5 שעות` / `האוטומציות חזרו לפעול`, or `הפעולה נכשלה`. Not clock- or WebSocket-gated; the kill switch, freshness and rate limit apply.
+
+```yaml
+automation_pause:
+  timer: timer.automation_pause
+  duration_minutes: 300     # optional (1–1440): omit to use the helper's own duration
+  pause_word: "השהה"        # optional, default השהה
+  resume_word: "המשך"       # optional, default המשך
+```
+
+The HA side:
+
+1. **Timer helper** — Settings → Devices & services → Helpers → Create helper → Timer, named
+   so its entity is `timer.automation_pause`, with the restore option on so an active pause
+   survives an HA restart.
+2. **A check in each pausable automation.** For one that acts at once, add it as a condition.
+   For one that waits first (light on → wait 5 minutes → off), put it in the *actions*, right
+   before the action it should block — a pause started during the wait then still counts.
+   Check for "not paused" rather than "idle": if the timer is ever renamed, deleted or
+   `unavailable`, the automation then keeps running instead of being blocked forever:
+
+   ```yaml
+   - condition: not
+     conditions:
+       - condition: state
+         entity_id: timer.automation_pause
+         state: ["active", "paused"]
+   ```
+
+3. **Clean up when the pause ends.** A trigger that fired during the pause is skipped, not
+   replayed, so a light turned on during the pause would stay on. Turn those off when the timer
+   finishes or is cancelled:
+
+   ```yaml
+   - alias: Pause ended - turn off forgotten lights
+     triggers:
+       - trigger: event
+         event_type: timer.finished
+         event_data:
+           entity_id: timer.automation_pause
+       - trigger: event
+         event_type: timer.cancelled
+         event_data:
+           entity_id: timer.automation_pause
+     actions:
+       - action: light.turn_off
+         target:
+           entity_id:
+             - light.garden
+   ```
+
 **Help text (`messages.help`).** The `עזרה` / `תפריט` reply is configurable in the same file
 under an optional `messages.help` block — edit it freely with no code change. The `{rooms}`,
 `{lights}` and `{switches}` placeholders are filled at send time from the first alias of each
 configured cover / light / switch entity, so the listed devices never drift from the table, and
-`{all}` with the `all_toggles` word; a line whose placeholder resolves to empty (e.g. a
+`{all}` with the `all_toggles` word, and `{pause}` / `{resume}` with the `automation_pause` words; a line whose placeholder resolves to empty (e.g. a
 deployment with no lights, no switches, or no `all_toggles` scope) is dropped. If
 `messages.help` is absent, a built-in default is used.
 
@@ -180,6 +239,7 @@ A message is `verb + entity`, e.g. `סגור סלון` (close salon) or `פתח 
 | `הדלק` / `כבה` | Turn a light **or switch** on / off |
 | `תריסים` | All-covers scope — prompts a context-bound `כן`/`לא` confirmation (20s expiry) before acting |
 | `כבה הכל` / `הדלק הכל` | All lights and switches (on: lights + `all_on` switches) — needs `scopes.all_toggles`; prompts `כן`/`לא` like `תריסים` |
+| `השהה` / `המשך` | Pause the pausable HA automations for the configured time / end the pause early — needs `automation_pause` |
 | `כן` / `לא` | Yes / No — confirm or cancel a pending all-covers / all-toggles action |
 | `סטטוס` | Status — always answered for authorized senders: WS / clock / kill-switch / covers-enabled state, then every configured device (covers as position %, lights/switches as on/off; `לא זמין` when unreadable) |
 | `עזרה`, `תפריט` | Help / menu |

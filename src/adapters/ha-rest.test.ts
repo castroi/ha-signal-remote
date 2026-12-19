@@ -231,6 +231,48 @@ describe('HaRestClient (design §7, §6 A02/A03)', () => {
     });
   });
 
+  describe('startTimer / cancelTimer', () => {
+    const capture = () => {
+      const calls: { url: string; body: unknown }[] = [];
+      const fetchImpl = mockFetch((url, init) => {
+        calls.push({ url, body: JSON.parse(init.body as string) });
+        return new Response('[]', { status: 200 });
+      });
+      return { calls, client: new HaRestClient({ ...baseOpts, fetchImpl }) };
+    };
+
+    it('starts the timer with an HH:MM:SS duration', async () => {
+      const { calls, client } = capture();
+      expect((await client.startTimer('timer.pause', 300)).ok).toBe(true);
+      expect((await client.startTimer('timer.pause', 90)).ok).toBe(true);
+      expect(calls).toEqual([
+        { url: 'http://localhost:8123/api/services/timer/start', body: { entity_id: 'timer.pause', duration: '05:00:00' } },
+        { url: 'http://localhost:8123/api/services/timer/start', body: { entity_id: 'timer.pause', duration: '01:30:00' } },
+      ]);
+    });
+
+    it('omits duration so the helper uses its own', async () => {
+      const { calls, client } = capture();
+      await client.startTimer('timer.pause');
+      expect(calls[0]?.body).toEqual({ entity_id: 'timer.pause' });
+    });
+
+    it('cancels the timer', async () => {
+      const { calls, client } = capture();
+      await client.cancelTimer('timer.pause');
+      expect(calls).toEqual([
+        { url: 'http://localhost:8123/api/services/timer/cancel', body: { entity_id: 'timer.pause' } },
+      ]);
+    });
+
+    it('maps a non-2xx response to failed', async () => {
+      const fetchImpl = mockFetch(() => new Response('nope', { status: 500 }));
+      const client = new HaRestClient({ ...baseOpts, fetchImpl });
+      expect((await client.startTimer('timer.pause', 5)).ok).toBe(false);
+      expect((await client.cancelTimer('timer.pause')).ok).toBe(false);
+    });
+  });
+
   describe('callPositionScript', () => {
     it('posts script.turn_on with the entity list + position nested under variables', async () => {
       let captured: { url: string; init: RequestInit } | undefined;

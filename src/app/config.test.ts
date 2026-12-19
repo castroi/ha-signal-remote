@@ -474,3 +474,70 @@ describe('loadConfig integration', () => {
     expect(cfg.aliases.resolveVerb('פתח')).toBe('open');
   });
 });
+
+describe('automation_pause validation', () => {
+  type Raw = ConstructorParameters<typeof AliasTable>[0];
+  const make = (pause: unknown): AliasTable =>
+    new AliasTable({
+      verbs: { on: ['הדלק'], off: ['כבה'] },
+      entities: {
+        garden: { type: 'light', entity_id: 'light.garden', completion_timeout_ms: 5000, aliases: ['גינה'] },
+      },
+      scopes: { all_covers: { word: 'תריסים', expands_to_type: 'cover' } },
+      automation_pause: pause,
+    } as unknown as Raw);
+
+  it('loads with default words and the timer duration', () => {
+    expect(make({ timer: 'timer.pause', duration_minutes: 300 }).automationPause).toEqual({
+      timer: 'timer.pause',
+      durationMinutes: 300,
+      pauseWord: 'שהה',
+      resumeWord: 'משכ',
+      pauseLabel: 'השהה',
+      resumeLabel: 'המשך',
+    });
+  });
+
+  it('is undefined when not configured', () => {
+    expect(make(undefined).automationPause).toBeUndefined();
+  });
+
+  it.each([
+    [null, /must contain a timer/],
+    [{ timer: 'input_boolean.pause' }, /must be a timer entity/],
+    [{ timer: 'timer.Bad id' }, /valid HA entity id/],
+    [{ timer: 'timer.pause', duration_minutes: 0 }, /duration_minutes/],
+    [{ timer: 'timer.pause', duration_minutes: 2.5 }, /duration_minutes/],
+    [{ timer: 'timer.pause', duration_minutes: 1441 }, /duration_minutes/],
+    [{ timer: 'timer.pause', extra: 1 }, /unknown key "extra"/],
+    [{ timer: 'timer.pause', pause_word: 'סטטוס' }, /reserved word/],
+    [{ timer: 'timer.pause', pause_word: 'תריסים' }, /reserved word|scope word/],
+    [{ timer: 'timer.pause', pause_word: 'גינה' }, /device alias/],
+    [{ timer: 'timer.pause', resume_word: 'הדלק' }, /collides with a verb/],
+    [{ timer: 'timer.pause', pause_word: 'עצור עכשיו' }, /single word/],
+    [{ timer: 'timer.pause', pause_word: 'ה' }, /two letters/],
+    [{ timer: 'timer.pause', pause_word: 7 }, /two letters/],
+    [{ timer: 'timer.pause', pause_word: 'עצור', resume_word: 'העצור' }, /must differ/],
+  ])('rejects %j', (pause, error) => {
+    expect(() => make(pause)).toThrow(error);
+  });
+
+  it('fills {pause} / {resume} in help, dropping the line when not configured', () => {
+    const help = 'השהיה: "{pause}" / "{resume}"\nℹ️ סטטוס';
+    const withPause = new AliasTable({
+      verbs: { on: ['הדלק'] },
+      entities: {},
+      scopes: { all_covers: { word: 'תריסים', expands_to_type: 'cover' } },
+      automation_pause: { timer: 'timer.pause' },
+      messages: { help },
+    } as unknown as Raw);
+    expect(withPause.helpText()).toBe('השהיה: "השהה" / "המשך"\nℹ️ סטטוס');
+    const without = new AliasTable({
+      verbs: { on: ['הדלק'] },
+      entities: {},
+      scopes: { all_covers: { word: 'תריסים', expands_to_type: 'cover' } },
+      messages: { help },
+    } as unknown as Raw);
+    expect(without.helpText()).toBe('ℹ️ סטטוס');
+  });
+});
