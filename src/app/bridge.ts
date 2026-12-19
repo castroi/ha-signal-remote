@@ -47,6 +47,9 @@ export interface HaRestPort {
   callCover(entityId: string, verb: CoverVerb): Promise<HaCallResult>;
   /** turn_on / turn_off for the single-stage toggle domains (light, switch). */
   callToggle(domain: ToggleDomain, entityId: string, verb: ToggleVerb): Promise<HaCallResult>;
+  /** Start / cancel the automation-pause timer (השהה / המשך). */
+  startTimer(entityId: string, durationMinutes?: number): Promise<HaCallResult>;
+  cancelTimer(entityId: string): Promise<HaCallResult>;
   /** Read a cover's live current_position (0–100); undefined when unreadable/unreported. */
   getCoverPosition(entityId: string): Promise<number | undefined>;
   /** Live state of each entity for סטטוס; undefined when HA is unreachable. */
@@ -103,6 +106,8 @@ const REPLY = {
   noTracking: 'אין כרגע מעקב מצב, נסה שוב בעוד רגע',
   requestChanged: 'הבקשה השתנתה, שלח כן שוב',
   nothingToTurnOn: 'אין אורות או מתגים להדלקה',
+  paused: 'האוטומציות מושהות',
+  resumed: 'האוטומציות חזרו לפעול',
 };
 
 export class Bridge {
@@ -389,7 +394,49 @@ export class Bridge {
       case 'command':
         await this.dispatchCommand(env, parsed.verb, parsed.scope);
         return;
+      case 'pause':
+      case 'resume':
+        await this.handleAutomationPause(env, parsed.kind);
+        return;
     }
+  }
+
+  /**
+   * השהה / המשך: start or cancel the HA automation-pause timer. The pausable
+   * automations check that the timer is not running, so HA ends the pause by itself and
+   * the bridge keeps no state. Not clock- or WS-gated (a single REST call); the
+   * kill switch, freshness and rate limit above still apply.
+   */
+  private async handleAutomationPause(env: IncomingEnvelope, kind: 'pause' | 'resume'): Promise<void> {
+    // The parser only yields pause/resume when the block is configured.
+    const cfg = this.cfg.aliases.automationPause!;
+    const call =
+      kind === 'pause'
+        ? await this.haRest.startTimer(cfg.timer, cfg.durationMinutes)
+        : await this.haRest.cancelTimer(cfg.timer);
+    // HA accepts a service call on a missing entity, so a 2xx alone could ack a
+    // pause that never happened (e.g. a typo in the timer id): read the state back.
+    let r = call;
+    if (call.ok) {
+      const states = await this.haRest.getStates([cfg.timer]);
+      const want = kind === 'pause' ? 'active' : 'idle';
+      if (states?.get(cfg.timer)?.state !== want) r = { ok: false, reason: 'failed' };
+    }
+    const message = !r.ok
+      ? REPLY.failed
+      : kind === 'resume'
+        ? REPLY.resumed
+        : `${REPLY.paused}${pauseDurationText(cfg.durationMinutes)}`;
+    await this.reply(env, message);
+    this.audit?.log({
+      ts: this.now(),
+      sourceUuid: env.sourceUuid,
+      intent: `${kind} ${cfg.timer}`,
+      entity: cfg.timer,
+      result: r.ok ? 'issued' : 'failed',
+      latencyMs: undefined,
+      reasonCode: r.ok ? undefined : 'pause-failed',
+    });
   }
 
   /**
@@ -1169,6 +1216,14 @@ function toRef(entity: EntityDef, target?: PositionTarget): EntityRef {
     completionTimeoutMs: entity.completionTimeoutMs,
   };
   return target ? { ...base, target } : base;
+}
+
+/** " לשעה" / " ל-5 שעות" / " ל-90 דקות"; empty when the timer's own duration applies. */
+function pauseDurationText(minutes: number | undefined): string {
+  if (minutes === undefined) return '';
+  if (minutes % 60 !== 0) return ` ל-${minutes} דקות`;
+  const hours = minutes / 60;
+  return hours === 1 ? ' לשעה' : ` ל-${hours} שעות`;
 }
 
 /** Map a (possibly preset) verb to its base actuation direction. */
